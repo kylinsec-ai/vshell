@@ -13,7 +13,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  validate:
+    name: Validate source
     runs-on: ubuntu-latest
     steps:
       - name: Checkout tagged source
@@ -21,13 +22,54 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Create source release
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify module dependencies
+        run: go mod verify
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Run static analysis
+        run: go vet ./...
+
+  release:
+    name: Publish source archive
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tagged source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create source archives
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          git archive --format=tar.gz \
+            --prefix="vshell-${TAG}/" \
+            --output="dist/vshell-${TAG}-source.tar.gz" "${TAG}"
+          git archive --format=zip \
+            --prefix="vshell-${TAG}/" \
+            --output="dist/vshell-${TAG}-source.zip" "${TAG}"
+
+      - name: Generate SHA256 checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS
+
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" \
-            --repo "$GITHUB_REPOSITORY" \
+          gh release create "${TAG}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" \
             --verify-tag \
-            --title "$TAG" \
+            --title "${TAG}" \
             --generate-notes
